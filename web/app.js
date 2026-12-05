@@ -28,6 +28,8 @@
   const isCard = (a) => a && a.kind === "credit";
   const acctName = (a) => a ? `${a.name}${a.mask ? " ··" + a.mask : ""}` : "Not set";
   const cashOf = (a) => Number(a.available ?? a.balance ?? 0);
+  // Posted money only: what has landed, less anything already on its way out.
+  const postedOf = (a) => Math.min(Number(a.balance ?? a.available ?? 0), Number(a.available ?? a.balance ?? 0));
 
   function occurrences(b, from, to) {
     const out = [];
@@ -112,7 +114,7 @@
     const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
     const days = Math.max(14, Math.round((end - today) / 864e5)); // near month end, still look two weeks ahead
     const mine = S.accounts.filter((a) => isCash(a) && a.scope === scope);
-    const posted = (a) => Math.min(Number(a.balance ?? a.available ?? 0), Number(a.available ?? a.balance ?? 0));
+    const posted = postedOf;
     const checking = mine.filter((a) => a.kind === "checking");
     const have = checking.reduce((s, a) => s + posted(a), 0);
     const savings = mine.filter((a) => a.kind === "savings").reduce((s, a) => s + posted(a), 0);
@@ -258,8 +260,8 @@
       return `<section class="card" id="acct-${esc(a.id)}">
         <header><h3>${esc(acctName(a))}</h3><span class="muted" style="font-size:13px">${esc(a.institution)}</span></header>
         ${warns.length ? `<div class="members">${warns.join("")}</div>` : ""}
-        <div class="row"><span class="mid num">${bal == null ? "—" : usd(bal + pend)}</span>
-          ${isCard(a) && pend ? `<small class="muted">${usd(bal)} posted + ${usd(pend)} pending</small>` : isCash(a) && a.available != null && a.available !== a.balance && a.balance != null ? `<small class="muted">${usd(a.balance)} balance</small>` : ""}</div>
+        <div class="row"><span class="mid num">${isCash(a) ? (bal == null && a.available == null ? "—" : usd(postedOf(a))) : bal == null ? "—" : usd(bal + pend)}</span>
+          ${isCard(a) && pend ? `<small class="muted">${usd(bal)} posted + ${usd(pend)} pending</small>` : isCash(a) ? cashSplit(a) : ""}</div>
         ${used != null ? `<div class="meter ${used > 0.9 ? "hot" : used > 0.5 ? "mid" : ""}"><span style="width:${Math.min(100, used * 100).toFixed(1)}%"></span></div>` : ""}
         <div class="grid2">
           ${a.credit_limit ? kv("Limit", usd0(a.credit_limit)) : ""}
@@ -276,6 +278,12 @@
     };
     return groups.filter(([, l]) => l.length).map(([t, l]) => `<h2 class="wide" style="margin-top:6px">${t}</h2>${l.map(card).join("")}`).join("");
   }
+  // A bank account's number is posted money; say what is still coming in or already going out.
+  const cashSplit = (a) => {
+    const inc = Math.max(0, cashOf(a) - postedOf(a)), out = Math.max(0, Number(a.balance ?? 0) - postedOf(a));
+    const bits = [inc ? `+ ${usd(inc)} coming in` : "", out ? `${usd(out)} already going out` : ""].filter(Boolean);
+    return bits.length ? `<small class="muted">${bits.join(" · ")}</small>` : "";
+  };
   const kv = (k, v) => `<div class="kv"><small class="muted">${k}</small><b>${v}</b></div>`;
 
   function viewSpend() {
@@ -339,7 +347,7 @@
       </div>
       <h2>Cash needed by account</h2>
       <ul class="list">${[...perAcct.values()].filter((v) => v.sum > 0 || v.unk).sort((x, y) => y.sum - x.sum).map((v) => `<li><span class="what"><span>${esc(v.a ? acctName(v.a) : "Account not set")}</span>
-        <small>${v.a && isCash(v.a) ? "has " + usd(cashOf(v.a)) : ""}${v.unk ? ` · ${v.unk} amount${v.unk > 1 ? "s" : ""} not read` : ""}</small></span>
+        <small>${v.a && isCash(v.a) ? "has " + usd(postedOf(v.a)) + " posted" : ""}${v.unk ? ` · ${v.unk} amount${v.unk > 1 ? "s" : ""} not read` : ""}</small></span>
         <span class="amt">${usd(v.sum)}</span></li>`).join("") || `<li class="muted">Nothing due.</li>`}</ul>
       <p class="note">Charges that go on a card are listed below but add to that card's balance, not to cash needed.</p>
     </section>
