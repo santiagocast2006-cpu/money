@@ -105,6 +105,26 @@
     };
   }
 
+  // What is actually free to spend: posted checking only (money still coming in doesn't count,
+  // money already on its way out does) minus every unpaid bill through the end of the month,
+  // whether it comes out of checking or goes on a card. Savings and money in transit are kept apart.
+  function freeToSpend(scope) {
+    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    const days = Math.max(14, Math.round((end - today) / 864e5)); // near month end, still look two weeks ahead
+    const mine = S.accounts.filter((a) => isCash(a) && a.scope === scope);
+    const posted = (a) => Math.min(Number(a.balance ?? a.available ?? 0), Number(a.available ?? a.balance ?? 0));
+    const checking = mine.filter((a) => a.kind === "checking");
+    const have = checking.reduce((s, a) => s + posted(a), 0);
+    const savings = mine.filter((a) => a.kind === "savings").reduce((s, a) => s + posted(a), 0);
+    const incoming = mine.reduce((s, a) => s + Math.max(0, cashOf(a) - posted(a)), 0);
+    const items = upcoming(days, scope).filter((i) => !i.paid);
+    const amt = (i) => Number(i.bill.amount_max ?? i.bill.amount ?? 0); // the high end of a range
+    const fromCash = items.filter((i) => !isCard(i.from)), onCards = items.filter((i) => isCard(i.from));
+    const billsCash = fromCash.reduce((s, i) => s + amt(i), 0), billsCards = onCards.reduce((s, i) => s + amt(i), 0);
+    return { until: addDays(today, days), checking, have, savings, incoming, fromCash, onCards, billsCash, billsCards,
+      unknown: items.filter((i) => i.bill.amount == null), free: have - billsCash - billsCards };
+  }
+
   const monthsBetween = (a, b) => (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth()) + 1;
   // Months that should be paid by the end of this month (capped at the fund's last month).
   function monthsIn(fund, asOf = today) {
@@ -170,11 +190,24 @@
         <small class="muted">${behind > 0 ? usd0(behind) + " behind" : st.months ? "on track" : "starts " + short(parse(f.start_month))}</small></span></li>`;
     }).join("");
 
+    const f = freeToSpend(side);
+    const by = short(f.until);
+    const fUnk = f.unknown.length ? ` Not counted, amount not known: ${f.unknown.map((i) => esc(i.bill.name) + " (" + short(i.date) + ")").join(", ")}.` : "";
+
     return `
     <section class="card wide" id="today-cash">
-      <header><span class="label">${biz ? "Business" : "Personal"} cash</span><span class="muted" style="font-size:13px">${cash.length} account${cash.length === 1 ? "" : "s"}</span></header>
-      <div class="big num">${usd(total)}</div>
-      <div class="row"><span>Due from it in the next 14 days</span><span class="amt">${need.low === need.high ? usd(need.low) : usd(need.low) + "–" + usd(need.high).slice(1)}</span></div>
+      <header><span class="label">Free to spend${biz ? " · business" : ""}</span><span class="muted" style="font-size:13px">bills through ${by}</span></header>
+      <div class="big num" style="${f.free < 0 ? "color:var(--bad)" : ""}">${usd(f.free)}</div>
+      <div class="row"><span>Checking, posted <small class="muted">(${f.checking.length} account${f.checking.length === 1 ? "" : "s"})</small></span><span class="amt">${usd(f.have)}</span></div>
+      <div class="row"><span>Bills from checking through ${by} <small class="muted">(${f.fromCash.length})</small></span><span class="amt">−${usd(f.billsCash)}</span></div>
+      <div class="row"><span>Bills charged to cards through ${by} <small class="muted">(${f.onCards.length})</small></span><span class="amt">−${usd(f.billsCards)}</span></div>
+      ${f.unknown.length ? `<p class="note">${fUnk.trim()}</p>` : ""}
+      <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Kept apart, not counted above</span><span></span></div>
+      <div class="row"><span>Coming in, not landed yet</span><span class="amt">${usd(f.incoming)}</span></div>
+      ${f.incoming > 0 ? `<p class="note">If it lands: <span class="num">${usd(f.free + f.incoming)}</span> free.</p>` : ""}
+      <div class="row"><span>Savings</span><span class="amt">${usd(f.savings)}</span></div>
+      <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Old view: all ${biz ? "business" : "personal"} cash, ${cash.length} account${cash.length === 1 ? "" : "s"}</span><span class="amt">${usd(total)}</span></div>
+      <div class="row"><span class="muted">Due from it in the next 14 days</span><span class="amt">${need.low === need.high ? usd(need.low) : usd(need.low) + "–" + usd(need.high).slice(1)}</span></div>
       ${status}
       ${need.unknown.length ? `<p class="note">Not read yet: ${need.unknown.map((i) => esc(i.bill.name) + " (" + short(i.date) + ")").join(", ")}.</p>` : ""}
     </section>
