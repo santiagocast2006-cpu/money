@@ -24,6 +24,7 @@ private struct TodayList: View {
         let need = b.cashNeed(days: 14, side: side)
         let cards = b.accounts(side).filter(\.isCard)
         let next = Array(b.upcoming(days: 10, side: side).prefix(8))
+        let pay = b.incomeAhead(days: 35, side: side)
 
         List {
             Section {
@@ -46,6 +47,12 @@ private struct TodayList: View {
                 if next.isEmpty { Text("Nothing due.").foregroundStyle(.secondary) }
                 ForEach(next) { ItemRow(item: $0) }
                 NavigationLink("All upcoming") { UpcomingView() }
+            }
+
+            if !pay.isEmpty {
+                Section {
+                    ForEach(pay) { PayRow(item: $0, today: b.today) }
+                } header: { Text("Pay coming in") } footer: { Text("Counted in cash once it lands.") }
             }
 
             Section("Cards") {
@@ -156,6 +163,12 @@ struct UpcomingView: View {
             let fromCash = items.filter { !($0.from?.isCard ?? false) && $0.paid == nil }
             let perAcct = cashByAccount(fromCash)
             List {
+                let pay = b.incomeAhead(days: days, side: side)
+                if !pay.isEmpty {
+                    Section {
+                        ForEach(pay) { PayRow(item: $0, today: b.today) }
+                    } header: { Text("Pay coming in") } footer: { Text("Not counted in cash until it shows in the account.") }
+                }
                 Section {
                     Picker("How far", selection: $days) { ForEach([14, 45, 90], id: \.self) { Text("\($0) days").tag($0) } }
                         .pickerStyle(.segmented)

@@ -74,6 +74,9 @@ struct Bill: Decodable, Identifiable, Hashable {
         scope = r.str("scope") ?? "personal"; kind = r.str("kind") ?? "subscription"; active = r.bool("active") ?? true
         match = r.str("match"); note = r.str("note")
     }
+    /// Income (a paycheck, an owner distribution) is stored as a bill row with a negative amount. It is never a bill:
+    /// not due, not in cash needed, not in reminders; it counts in cash only once the deposit shows in the account.
+    var isIncome: Bool { (amount ?? 0) < 0 }
 }
 
 struct Sync: Decodable, Hashable {

@@ -27,6 +27,9 @@
   const isCash = (a) => a && (a.kind === "checking" || a.kind === "savings");
   const isCard = (a) => a && a.kind === "credit";
   const acctName = (a) => a ? `${a.name}${a.mask ? " ··" + a.mask : ""}` : "Not set";
+  // Income (a paycheck, an owner distribution) is stored as a bill row with a negative amount. It is never a bill:
+  // not due, not in cash needed, not in free to spend; it counts in cash only once the deposit shows in the account.
+  const isIncome = (b) => b.amount != null && Number(b.amount) < 0;
   const cashOf = (a) => Number(a.available ?? a.balance ?? 0);
   // Posted money only: what has landed, less anything already on its way out.
   const postedOf = (a) => Math.min(Number(a.balance ?? a.available ?? 0), Number(a.available ?? a.balance ?? 0));
@@ -34,6 +37,11 @@
   function occurrences(b, from, to) {
     const out = [];
     if (b.active === false) return out;
+    // Income can start later than its first day of month (paycheck from Jan 31, distribution from Feb 15).
+    if (isIncome(b) && b.start_date && b.cadence !== "once" && b.cadence !== "interval") {
+      const s0 = parse(b.start_date);
+      return occurrences({ ...b, amount: null }, from > s0 ? from : s0, to);
+    }
     if (b.cadence === "monthly" && b.day) {
       for (let y = from.getFullYear(), m = from.getMonth(); new Date(y, m, 1) <= to; m++) {
         if (m > 11) { m = 0; y++; }
@@ -84,10 +92,43 @@
     return null;
   }
 
+  // An expected deposit has landed when the account shows money in (posted or pending) of about that size
+  // from 5 days before to 5 days after its day (and with the match word, when the item has one).
+  function landedBy(b, d) {
+    if (!b.pay_from) return null;
+    const want = -Number(b.amount), word = b.match ? b.match.toLowerCase() : null;
+    return S.transactions.find((t) => t.account_id === b.pay_from && Number(t.amount) < 0
+      && Math.abs((parse(String(t.date).slice(0, 10)) - d) / 864e5) <= 5
+      && -Number(t.amount) >= want * 0.8 && -Number(t.amount) <= want * 1.2
+      && (!word || String(t.merchant).toLowerCase().includes(word))) || null;
+  }
+  // Pay expected from yesterday-ish on: items whose day is within the window, each marked landed or not.
+  function incomeAhead(days, scope = "all") {
+    const from = addDays(today, -5), to = addDays(today, days), items = [];
+    for (const b of S.bills) {
+      if (!isIncome(b)) continue;
+      const side = acct(b.pay_from)?.scope ?? b.scope;
+      if (scope !== "all" && side !== scope) continue;
+      for (const d of occurrences(b, from, to)) {
+        const landed = landedBy(b, d);
+        if (d < today && landed) continue; // already in the account and its day has passed
+        items.push({ date: d, bill: b, from: acct(b.pay_from), landed, amount: -Number(b.amount) });
+      }
+    }
+    return items.sort((x, y) => x.date - y.date);
+  }
+  function incomeLi(i) {
+    const pill = i.landed ? `<span class="pill ok">${i.landed.pending ? "pending" : "landed"} +${usd(-Number(i.landed.amount)).replace("−", "")}</span>`
+      : i.date < today ? `<span class="pill warn">not seen</span> <span class="muted">+${usd(i.amount)}</span>` : `+${usd(i.amount)}`;
+    const where = i.from ? "into " + acctName(i.from) : "account not set";
+    return `<li><span class="what"><span>${esc(i.bill.name)}</span><small>${day(i.date)} · ${esc(where)}${i.bill.note ? " · " + esc(i.bill.note) : ""}</small></span><span class="amt">${pill}</span></li>`;
+  }
+
   function upcoming(days, scope = "all") {
     const to = addDays(today, days);
     const items = [];
     for (const b of S.bills) {
+      if (isIncome(b)) continue;
       const side = acct(b.pay_from)?.scope ?? b.scope; // the paying account decides the side
       if (scope !== "all" && side !== scope) continue;
       for (const d of occurrences(b, today, to)) items.push({ date: d, bill: b, from: acct(b.pay_from), paid: paidBy(b, d) });
@@ -123,7 +164,9 @@
     const amt = (i) => Number(i.bill.amount_max ?? i.bill.amount ?? 0); // the high end of a range
     const fromCash = items.filter((i) => !isCard(i.from)), onCards = items.filter((i) => isCard(i.from));
     const billsCash = fromCash.reduce((s, i) => s + amt(i), 0), billsCards = onCards.reduce((s, i) => s + amt(i), 0);
-    return { until: addDays(today, days), checking, have, savings, incoming, fromCash, onCards, billsCash, billsCards,
+    const pay = incomeAhead(days, scope).filter((i) => !i.landed && i.date >= today && i.date <= addDays(today, days));
+    const payDue = pay.reduce((s, i) => s + i.amount, 0);
+    return { until: addDays(today, days), checking, have, savings, incoming, pay, payDue, fromCash, onCards, billsCash, billsCards,
       unknown: items.filter((i) => i.bill.amount == null), free: have - billsCash - billsCards };
   }
 
@@ -184,6 +227,7 @@
       : need.unknown.length ? `<p class="status warn">Covered for now, with <span class="num">${usd(gap)}</span> left${unk}.</p>`
       : `<p class="status ok">Covered, with <span class="num">${usd(gap)}</span> left after the next 14 days.</p>`;
     const next = upcoming(10, side).slice(0, 8);
+    const pay = incomeAhead(35, side);
     const fundsHtml = biz ? "" : S.funds.map((f) => {
       const st = fundState(f);
       const behind = st.expected - st.actual;
@@ -207,6 +251,8 @@
       <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Kept apart, not counted above</span><span></span></div>
       <div class="row"><span>Coming in, not landed yet</span><span class="amt">${usd(f.incoming)}</span></div>
       ${f.incoming > 0 ? `<p class="note">If it lands: <span class="num">${usd(f.free + f.incoming)}</span> free.</p>` : ""}
+      ${f.pay.length ? `<div class="row"><span>Pay expected through ${by} <small class="muted">(${f.pay.length})</small></span><span class="amt">${usd(f.payDue)}</span></div>
+      <p class="note">When it lands: <span class="num">${usd(f.free + f.incoming + f.payDue)}</span> free.</p>` : ""}
       <div class="row"><span>Savings</span><span class="amt">${usd(f.savings)}</span></div>
       <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Old view: all ${biz ? "business" : "personal"} cash, ${cash.length} account${cash.length === 1 ? "" : "s"}</span><span class="amt">${usd(total)}</span></div>
       <div class="row"><span class="muted">Due from it in the next 14 days</span><span class="amt">${need.low === need.high ? usd(need.low) : usd(need.low) + "–" + usd(need.high).slice(1)}</span></div>
@@ -218,6 +264,11 @@
       <header><h2>Next 10 days</h2><a href="#upcoming" style="font-size:14px">All upcoming</a></header>
       <ul class="list">${next.map(itemLi).join("") || `<li class="muted">Nothing due.</li>`}</ul>
     </section>
+
+    ${pay.length ? `<section class="card" id="today-pay">
+      <header><h2>Pay coming in</h2><span class="muted" style="font-size:13px">counted once it lands</span></header>
+      <ul class="list">${pay.map(incomeLi).join("")}</ul>
+    </section>` : ""}
 
     <section class="card" id="today-cards">
       <header><h2>Cards</h2><a href="#cards" style="font-size:14px">Details</a></header>
@@ -333,6 +384,7 @@
 
   function viewUpcoming() {
     const items = upcoming(ui.upDays, ui.side);
+    const pay = incomeAhead(ui.upDays, ui.side);
     const byDay = new Map();
     for (const i of items) { const k = ymd(i.date); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(i); }
     const fromCash = items.filter((i) => !isCard(i.from) && !i.paid);
@@ -351,6 +403,8 @@
         <span class="amt">${usd(v.sum)}</span></li>`).join("") || `<li class="muted">Nothing due.</li>`}</ul>
       <p class="note">Charges that go on a card are listed below but add to that card's balance, not to cash needed.</p>
     </section>
+    ${pay.length ? `<section class="card wide" id="up-pay"><h2>Pay coming in</h2><ul class="list">${pay.map(incomeLi).join("")}</ul>
+      <p class="note">Not counted in cash until it shows in the account.</p></section>` : ""}
     <section class="card wide" id="up-list"><h2>Next ${ui.upDays} days</h2>
       ${[...byDay.entries()].map(([k, l]) => `<div class="day">${day(parse(k))}</div><ul class="list">${l.map(itemLi).join("")}</ul>`).join("") || `<p class="muted">Nothing due.</p>`}
     </section>`;
@@ -369,7 +423,7 @@
     for (const t of S.transactions) if (!since[t.account_id] || t.date < since[t.account_id]) since[t.account_id] = t.date;
     const items = [];
     for (const b of S.bills) {
-      if (ui.calKind === "subs" && b.kind !== "subscription") continue;
+      if (isIncome(b) || (ui.calKind === "subs" && b.kind !== "subscription")) continue;
       const from = acct(b.pay_from);
       if ((from?.scope ?? b.scope) !== ui.side) continue;
       for (const d of occurrences(b, first, last)) {

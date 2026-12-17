@@ -22,6 +22,12 @@ struct Item: Identifiable, Hashable {
 
 struct Need { let items: [Item]; let low: Double; let high: Double; let unknown: [Item] }
 
+/// Expected pay on a day, and the deposit that matched it once it shows in the account.
+struct PayItem: Identifiable, Hashable {
+    let date: Date, bill: Bill, into: Account?, amount: Double, landed: Txn?
+    var id: String { "\(bill.id)-\(Day.ymd(date))" }
+}
+
 struct FundRow: Identifiable {
     let m: FundMember, per: Double, paid: Double, byMonth: [String: Double], owes: Double
     var id: Int { m.id }
@@ -62,6 +68,9 @@ struct Book {
 
     func occurrences(_ b: Bill, _ from: Date, _ to: Date) -> [Date] {
         var out: [Date] = []
+        // Income can start later than its first day of month (paycheck from Jan 31, distribution from Feb 15).
+        var from = from
+        if b.isIncome, let s = b.startDate, b.cadence != "once" && b.cadence != "interval" { from = max(from, Day.parse(s)) }
         guard b.active, from <= to else { return out }
         switch b.cadence {
         case "monthly":
@@ -133,6 +142,7 @@ struct Book {
         let to = Day.add(today, days)
         var items: [Item] = []
         for b in s.bills {
+            if b.isIncome { continue }
             if let side, sideOf(b) != side.rawValue { continue }
             for d in occurrences(b, today, to) { items.append(Item(date: d, bill: b, from: acct(b.payFrom), paid: paidBy(b, d))) }
         }
@@ -149,11 +159,36 @@ struct Book {
                     unknown: items.filter { $0.bill.amount == nil })
     }
 
+    /// An expected deposit has landed when the account shows money in (posted or pending) of about that size
+    /// from 5 days before to 5 days after its day (and with the match word, when the item has one).
+    func landedBy(_ b: Bill, _ d: Date) -> Txn? {
+        guard let pf = b.payFrom, let a = b.amount else { return nil }
+        let want = -a, word = b.match.flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        return transactions(pf).first { t in
+            t.amount < 0 && abs(Day.diff(d, Day.parse(t.date))) <= 5 && -t.amount >= want * 0.8 && -t.amount <= want * 1.2
+                && (word.map { t.merchant.lowercased().contains($0) } ?? true)
+        }
+    }
+
+    /// Pay expected in the window (from 5 days back), each marked landed or not. Same rules as the website.
+    func incomeAhead(days: Int, side: Side?) -> [PayItem] {
+        var out: [PayItem] = []
+        for b in s.bills where b.isIncome {
+            if let side, sideOf(b) != side.rawValue { continue }
+            for d in occurrences(b, Day.add(today, -5), Day.add(today, days)) {
+                let landed = landedBy(b, d)
+                if d < today && landed != nil { continue }
+                out.append(PayItem(date: d, bill: b, into: acct(b.payFrom), amount: -(b.amount ?? 0), landed: landed))
+            }
+        }
+        return out.sorted { $0.date < $1.date }
+    }
+
     /// One month of charges with a status each, for the calendar.
     func calendar(first: Date, last: Date, side: Side, subsOnly: Bool) -> [Item] {
         var items: [Item] = []
         for b in s.bills {
-            if subsOnly && b.kind != "subscription" { continue }
+            if b.isIncome || (subsOnly && b.kind != "subscription") { continue }
             let from = acct(b.payFrom)
             if (from?.scope ?? b.scope) != side.rawValue { continue }
             for d in occurrences(b, first, last) {

@@ -72,6 +72,24 @@ extension Status {
 
 func whereFrom(_ a: Account?) -> String { a.map { ($0.isCard ? "on " : "from ") + $0.label } ?? "account not set" }
 
+/// Expected pay: name, when and into which account, and the amount or the deposit found.
+struct PayRow: View {
+    let item: PayItem, today: Date
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.bill.name)
+                Text([Fmt.day(item.date), item.into.map { "into " + $0.label } ?? "account not set", item.bill.note].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if let t = item.landed { Pill("\(t.pending ? "pending" : "landed") +\(Fmt.usd(-t.amount))", .green) }
+            else if item.date < today { Pill("not seen", .orange) }
+            else { Text("+" + Fmt.usd(item.amount)).monospacedDigit() }
+        }
+    }
+}
+
 /// A bill on a day: name, when and from where, and its amount or what was found.
 struct ItemRow: View {
     let item: Item
