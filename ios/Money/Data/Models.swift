@@ -50,6 +50,8 @@ struct Account: Decodable, Identifiable, Hashable {
     var cash: Double { available ?? balance ?? 0 }
     /// What a card owes, pending charges included.
     var owed: Double? { balance.map { $0 + pending } }
+    /// Ervin's accounts (id "ervin-…") are their own side; the database stores them as personal.
+    var side: String { id.hasPrefix("ervin-") ? "ervin" : scope }
 }
 
 struct Txn: Decodable, Identifiable, Hashable {

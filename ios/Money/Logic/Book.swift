@@ -1,7 +1,7 @@
 import Foundation
 
 enum Side: String, CaseIterable, Identifiable {
-    case personal, business
+    case personal, business, ervin
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
 }
@@ -61,10 +61,10 @@ struct Book {
     }
 
     func acct(_ id: String?) -> Account? { id.flatMap { byId[$0] } }
-    func accounts(_ side: Side) -> [Account] { s.accounts.filter { $0.scope == side.rawValue } }
+    func accounts(_ side: Side) -> [Account] { s.accounts.filter { $0.side == side.rawValue } }
     func transactions(_ accountId: String) -> [Txn] { txBy[accountId] ?? [] }
     /// The paying account decides the side; a bill with no account uses its own.
-    func sideOf(_ b: Bill) -> String { acct(b.payFrom)?.scope ?? b.scope }
+    func sideOf(_ b: Bill) -> String { acct(b.payFrom)?.side ?? b.scope }
 
     func occurrences(_ b: Bill, _ from: Date, _ to: Date) -> [Date] {
         var out: [Date] = []
@@ -190,7 +190,7 @@ struct Book {
         for b in s.bills {
             if b.isIncome || (subsOnly && b.kind != "subscription") { continue }
             let from = acct(b.payFrom)
-            if (from?.scope ?? b.scope) != side.rawValue { continue }
+            if (from?.side ?? b.scope) != side.rawValue { continue }
             for d in occurrences(b, first, last) {
                 let paid = paidBy(b, d)
                 let read = from.flatMap { firstTx[$0.id] }.map { $0 <= Day.ymd(d) } ?? false

@@ -18,9 +18,12 @@
   let S = null;        // loaded data
   let me = null;       // session
   const ui = { spendAcct: null, spendPeriod: "statement", upDays: 45, side: "personal", calMonth: null, calDay: null, calKind: "subs" };
-  try { if (localStorage.getItem("money.side") === "business") ui.side = "business"; } catch {}
+  try { const s0 = localStorage.getItem("money.side"); if (s0 === "business" || s0 === "ervin") ui.side = s0; } catch {}
   try { if (localStorage.getItem("money.calKind") === "all") ui.calKind = "all"; } catch {}
-  const onSide = (a) => a && a.scope === ui.side;
+  // Ervin's accounts (id "ervin-…") are their own side. The database only knows personal/business, so they are
+  // stored as personal and told apart by the id; they never count in Santiago's personal totals.
+  const sideOfA = (a) => String(a.id).startsWith("ervin-") ? "ervin" : a.scope;
+  const onSide = (a) => a && sideOfA(a) === ui.side;
 
   // ---------- derived data ----------
   const acct = (id) => S.accounts.find((a) => a.id === id);
@@ -107,7 +110,7 @@
     const from = addDays(today, -5), to = addDays(today, days), items = [];
     for (const b of S.bills) {
       if (!isIncome(b)) continue;
-      const side = acct(b.pay_from)?.scope ?? b.scope;
+      const side = (acct(b.pay_from) ? sideOfA(acct(b.pay_from)) : b.scope);
       if (scope !== "all" && side !== scope) continue;
       for (const d of occurrences(b, from, to)) {
         const landed = landedBy(b, d);
@@ -129,7 +132,7 @@
     const items = [];
     for (const b of S.bills) {
       if (isIncome(b)) continue;
-      const side = acct(b.pay_from)?.scope ?? b.scope; // the paying account decides the side
+      const side = (acct(b.pay_from) ? sideOfA(acct(b.pay_from)) : b.scope); // the paying account decides the side
       if (scope !== "all" && side !== scope) continue;
       for (const d of occurrences(b, today, to)) items.push({ date: d, bill: b, from: acct(b.pay_from), paid: paidBy(b, d) });
     }
@@ -154,7 +157,7 @@
   function freeToSpend(scope) {
     const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
     const days = Math.max(14, Math.round((end - today) / 864e5)); // near month end, still look two weeks ahead
-    const mine = S.accounts.filter((a) => isCash(a) && a.scope === scope);
+    const mine = S.accounts.filter((a) => isCash(a) && sideOfA(a) === scope);
     const posted = postedOf;
     const checking = mine.filter((a) => a.kind === "checking");
     const have = checking.reduce((s, a) => s + posted(a), 0);
@@ -211,7 +214,7 @@
 
   // ---------- views ----------
   function viewHome() {
-    const side = ui.side, biz = side === "business";
+    const side = ui.side, biz = side !== "personal", sideName = { personal: "personal", business: "business", ervin: "Ervin's" }[side];
     const cash = S.accounts.filter((a) => isCash(a) && onSide(a));
     const total = cash.reduce((s, a) => s + cashOf(a), 0);
     const need = cashNeed(14, side);
@@ -242,7 +245,7 @@
 
     return `
     <section class="card wide" id="today-cash">
-      <header><span class="label">Free to spend${biz ? " · business" : ""}</span><span class="muted" style="font-size:13px">bills through ${by}</span></header>
+      <header><span class="label">Free to spend${side === "business" ? " · business" : side === "ervin" ? " · Ervin" : ""}</span><span class="muted" style="font-size:13px">bills through ${by}</span></header>
       <div class="big num" style="${f.free < 0 ? "color:var(--bad)" : ""}">${usd(f.free)}</div>
       <div class="row"><span>Checking, posted <small class="muted">(${f.checking.length} account${f.checking.length === 1 ? "" : "s"})</small></span><span class="amt">${usd(f.have)}</span></div>
       <div class="row"><span>Bills from checking through ${by} <small class="muted">(${f.fromCash.length})</small></span><span class="amt">−${usd(f.billsCash)}</span></div>
@@ -254,7 +257,7 @@
       ${f.pay.length ? `<div class="row"><span>Pay expected through ${by} <small class="muted">(${f.pay.length})</small></span><span class="amt">${usd(f.payDue)}</span></div>
       <p class="note">When it lands: <span class="num">${usd(f.free + f.incoming + f.payDue)}</span> free.</p>` : ""}
       <div class="row"><span>Savings</span><span class="amt">${usd(f.savings)}</span></div>
-      <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Old view: all ${biz ? "business" : "personal"} cash, ${cash.length} account${cash.length === 1 ? "" : "s"}</span><span class="amt">${usd(total)}</span></div>
+      <div class="row" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Old view: all ${sideName} cash, ${cash.length} account${cash.length === 1 ? "" : "s"}</span><span class="amt">${usd(total)}</span></div>
       <div class="row"><span class="muted">Due from it in the next 14 days</span><span class="amt">${need.low === need.high ? usd(need.low) : usd(need.low) + "–" + usd(need.high).slice(1)}</span></div>
       ${status}
       ${need.unknown.length ? `<p class="note">Not read yet: ${need.unknown.map((i) => esc(i.bill.name) + " (" + short(i.date) + ")").join(", ")}.</p>` : ""}
@@ -425,7 +428,7 @@
     for (const b of S.bills) {
       if (isIncome(b) || (ui.calKind === "subs" && b.kind !== "subscription")) continue;
       const from = acct(b.pay_from);
-      if ((from?.scope ?? b.scope) !== ui.side) continue;
+      if ((from ? sideOfA(from) : b.scope) !== ui.side) continue;
       for (const d of occurrences(b, first, last)) {
         const paid = paidBy(b, d);
         const read = from && since[from.id] && since[from.id] <= ymd(d);
@@ -455,7 +458,7 @@
     for (const i of items) { const k = ymd(i.date); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(i); }
     const sum = (l) => l.reduce((s, i) => s + (i.amt ?? 0), 0);
     const paid = items.filter((i) => i.paid), due = items.filter((i) => i.st === "due"), missed = items.filter((i) => i.st === "missed");
-    const subsAvg = S.bills.filter((b) => b.active !== false && b.kind === "subscription" && ((acct(b.pay_from)?.scope ?? b.scope) === ui.side)).reduce((s, b) => s + perMonth(b), 0);
+    const subsAvg = S.bills.filter((b) => b.active !== false && b.kind === "subscription" && (((acct(b.pay_from) ? sideOfA(acct(b.pay_from)) : b.scope)) === ui.side)).reduce((s, b) => s + perMonth(b), 0);
     const isNow = y === today.getFullYear() && mo === today.getMonth();
     const sel = ui.calDay && ui.calDay.slice(0, 7) === ymd(first).slice(0, 7) ? ui.calDay : null;
     const cells = [];
@@ -559,10 +562,10 @@
   const VIEWS = { home: viewHome, cards: viewCards, spend: viewSpend, upcoming: viewUpcoming, calendar: viewCalendar, funds: viewFunds };
   function route() {
     let tab = (location.hash || "#home").slice(1);
-    if (!VIEWS[tab] || (tab === "funds" && ui.side === "business")) tab = "home";
+    if (!VIEWS[tab] || (tab === "funds" && ui.side !== "personal")) tab = "home";
     document.querySelectorAll("#side button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.side === ui.side)));
     document.querySelectorAll("#tabs a").forEach((a) => {
-      a.hidden = a.dataset.tab === "funds" && ui.side === "business";
+      a.hidden = a.dataset.tab === "funds" && ui.side !== "personal";
       if (a.dataset.tab === tab) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "nearest" }); } else a.removeAttribute("aria-current");
     });
     const main = $("#main");
@@ -592,7 +595,7 @@
     if (t.dataset.side) {
       ui.side = t.dataset.side; ui.spendAcct = null;
       try { localStorage.setItem("money.side", ui.side); } catch {}
-      if (ui.side === "business" && location.hash === "#funds") location.hash = "#home"; else route();
+      if (ui.side !== "personal" && location.hash === "#funds") location.hash = "#home"; else route();
       return;
     }
     if (t.dataset.days) { ui.upDays = Number(t.dataset.days); route(); return; }
