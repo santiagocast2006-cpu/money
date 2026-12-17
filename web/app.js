@@ -22,7 +22,8 @@
   try { if (localStorage.getItem("money.calKind") === "all") ui.calKind = "all"; } catch {}
   // Ervin's accounts (id "ervin-…") are their own side. The database only knows personal/business, so they are
   // stored as personal and told apart by the id; they never count in Santiago's personal totals.
-  const sideOfA = (a) => String(a.id).startsWith("ervin-") ? "ervin" : a.scope;
+  // An older account that turns out to be his is tagged "#ervin" in its note (its id can't change without losing history).
+  const sideOfA = (a) => String(a.id).startsWith("ervin-") || /#ervin\b/i.test(a.note || "") ? "ervin" : a.scope;
   const onSide = (a) => a && sideOfA(a) === ui.side;
 
   // ---------- derived data ----------
