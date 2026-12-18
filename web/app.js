@@ -41,10 +41,11 @@
   function occurrences(b, from, to) {
     const out = [];
     if (b.active === false) return out;
-    // Income can start later than its first day of month (paycheck from Jan 31, distribution from Feb 15).
-    if (isIncome(b) && b.start_date && b.cadence !== "once" && b.cadence !== "interval") {
+    // A repeating item can start later than its first day of month (paycheck from Jan 31, distribution from Feb 15,
+    // a bill whose month was already paid early).
+    if (b.start_date && b.cadence !== "once" && b.cadence !== "interval") {
       const s0 = parse(b.start_date);
-      return occurrences({ ...b, amount: null }, from > s0 ? from : s0, to);
+      return occurrences({ ...b, start_date: null }, from > s0 ? from : s0, to);
     }
     if (b.cadence === "monthly" && b.day) {
       for (let y = from.getFullYear(), m = from.getMonth(); new Date(y, m, 1) <= to; m++) {

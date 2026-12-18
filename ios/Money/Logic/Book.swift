@@ -70,7 +70,7 @@ struct Book {
         var out: [Date] = []
         // Income can start later than its first day of month (paycheck from Jan 31, distribution from Feb 15).
         var from = from
-        if b.isIncome, let s = b.startDate, b.cadence != "once" && b.cadence != "interval" { from = max(from, Day.parse(s)) }
+        if let s = b.startDate, b.cadence != "once" && b.cadence != "interval" { from = max(from, Day.parse(s)) }
         guard b.active, from <= to else { return out }
         switch b.cadence {
         case "monthly":
